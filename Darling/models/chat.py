@@ -1,8 +1,9 @@
-from models import Message
 from typing import List
 
-class Chat:
+from .message import Message
 
+
+class Chat:
     def __init__(self) -> None:
         self.chat = []
 
