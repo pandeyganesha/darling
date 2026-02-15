@@ -1,64 +1,98 @@
-from flask import Flask, request, jsonify
 import time
-from models import Message, User
-from typing import Dict
 import uuid
+from typing import Dict
+
+from flask import Flask, jsonify, request
+
+from Darling.models import Message, User
 
 app = Flask("Darling")
 
+# Users currently known to the server.
 users: Dict[str, User] = {}
 
+# A user is considered online if they fetched messages recently.
+ONLINE_TTL_SECONDS = 15
 
-@app.route("/verify/", methods=['POST'])
+
+def _now() -> float:
+    return time.time()
+
+
+def _is_online(user: User) -> bool:
+    return (_now() - user.last_seen) <= ONLINE_TTL_SECONDS
+
+
+def _mark_online(user_id: str) -> bool:
+    user = users.get(user_id)
+    if not user:
+        return False
+    user.last_seen = _now()
+    return True
+
+
+@app.route("/verify/", methods=["POST"])
 def verify():
-    if request.method == 'POST':
-        user_id = 'user' + str(uuid.uuid4()).replace('-', '')
-        name = request.get_json()['name']
-        user = User(id=user_id, name=name)
-        users[user_id] = user
-        return user_id
+    payload = request.get_json(silent=True) or {}
+    name = str(payload.get("name", "")).strip()
 
-    else:
-        print("Not a post request")
-        return "Not Success"
+    if not name:
+        return jsonify({"error": "name is required"}), 400
+
+    user_id = "user" + str(uuid.uuid4()).replace("-", "")
+    user = User(id=user_id, name=name)
+    user.last_seen = _now()
+    users[user_id] = user
+    return jsonify({"user_id": user_id})
 
 
-@app.route("/", methods=['GET', 'POST'])
+@app.route("/", methods=["GET", "POST"])
 def chat_server():
+    payload = request.get_json(silent=True) or {}
+    user_id = payload.get("user_id")
 
-    json_msg = request.get_json()
-    user_id = json_msg['user_id']
+    if not user_id or user_id not in users:
+        return jsonify({"error": "invalid user_id"}), 400
 
-    if request.method == 'POST':
+    _mark_online(user_id)
 
-        # Time of messaged sent by client
+    if request.method == "POST":
+        content = str(payload.get("msg", "")).strip()
+        if not content:
+            return jsonify({"error": "msg cannot be empty"}), 400
+
         current_time = time.strftime("%H:%M:%S")
         sender_id = user_id
-        content = json_msg['msg']
-        receiver_id = json_msg['receiver_id']
+        receiver_id = payload.get("receiver_id", "all")
 
-        message = Message(sender_id=sender_id, time=current_time, content=content, receiver_id=receiver_id)
+        message = Message(
+            sender_id=sender_id,
+            time=current_time,
+            content=content,
+            receiver_id=receiver_id,
+        )
 
-        # append the message in every inbox
-        for user_id in users:
-            if user_id != sender_id:
-                users[user_id].add_message(message)
+        # No persistence: we only queue messages for currently online users.
+        for target_id, user in users.items():
+            if target_id == sender_id:
+                continue
+            if not _is_online(user):
+                user.clear_inbox()
+                continue
+            user.add_message(message)
 
-        print(f"{json_msg['name']} says : {json_msg['msg']}")
+        sender_name = users[sender_id].name
+        print(f"{sender_name} says : {content}")
 
-        return "sent"
-    
-    elif request.method == 'GET':
-        new_msgs = []
-        q = users[user_id].get_inbox()
-        while q:
-            msg = q.popleft()
-            new_msgs.append(msg.to_dict())
-        return jsonify(new_msgs)
+        return jsonify({"status": "sent"})
 
-    return "Method Not supported Darling :("
+    new_msgs = []
+    inbox = users[user_id].get_inbox()
+    while inbox:
+        msg = inbox.popleft()
+        new_msgs.append(msg.to_dict())
+    return jsonify(new_msgs)
 
 
 if __name__ == "__main__":
-    app.run(host='0.0.0.0', port=5000, debug=True)
-
+    app.run(host="0.0.0.0", port=5000, debug=True)

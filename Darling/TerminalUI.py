@@ -76,7 +76,7 @@ def prompt():
     role = input(
         "Mode:\n\tType 'server' to create your own server\n\tType 'url' to enter the url\n\tType 'exit' to exit the terminal\n")
     if role == 'server':
-        url = 'http://127.0.0.1:6969/'
+        url = 'http://127.0.0.1:5000'
         print("Server Successfully created!")
 
     elif role == 'url':
@@ -106,7 +106,7 @@ def verify(name, url):
     response = requests.post(url+'/verify/', json=myobj)
 
     if response.status_code == 200:
-        user_id = response.text
+        user_id = response.json()['user_id']
         print("Darling, Your profile is ready")
     else:
         print("Sorry Darling! Unable to create your Profile")
